@@ -31,18 +31,30 @@ TIPOS_MERMAID = (
 )
 
 SERVICIO_REMOTO = "https://kroki.io/mermaid/svg/"
+SERVICIO_REMOTO_PNG = "https://kroki.io/mermaid/png/"
+
+# Escala de rasterizado para PNG. 3x da nitidez suficiente para A4 impreso.
+ESCALA_PNG = 3
+
+FORMATOS_FIGURA = ("auto", "svg", "png")
 
 # Cache de motores ya descartados en esta ejecucion. Sin esto, un informe con
 # ocho diagramas reintentaria ocho veces una instalacion de npx que falla,
 # multiplicando el tiempo de espera.
 _MOTORES_FALLIDOS = set()
 
+# Cache de diagramas ya renderizados en esta ejecucion, indexado por el hash del
+# codigo. Al publicar EPUB y HTML en la misma pasada, cada diagrama se pediria
+# dos veces; con la cache se rasteriza una sola vez.
+_CACHE_RENDER = {}
+
 
 class ResultadoRender(object):
-    def __init__(self, ruta=None, motor=None, aviso=None):
+    def __init__(self, ruta=None, motor=None, aviso=None, formato=None):
         self.ruta = ruta
         self.motor = motor
         self.aviso = aviso
+        self.formato = formato
 
     @property
     def ok(self):
@@ -71,6 +83,14 @@ def detectar_motor(modo="auto"):
 def reiniciar_cache_motores():
     """Permite volver a intentar todos los motores (util en pruebas)."""
     _MOTORES_FALLIDOS.clear()
+    _CACHE_RENDER.clear()
+
+
+def _clave_cache(codigo, modo, formato):
+    import hashlib
+
+    h = hashlib.sha256((codigo or "").encode("utf-8")).hexdigest()[:16]
+    return "%s|%s|%s" % (h, modo, formato)
 
 
 def validar_sintaxis(codigo):
@@ -103,15 +123,31 @@ def validar_sintaxis(codigo):
     return avisos
 
 
-def _config_mermaid(tmpdir):
-    """Fichero de configuracion con fuentes y tema legible en impresion."""
+def _config_mermaid(tmpdir, html_labels=False):
+    """Configuracion de Mermaid con tema legible en impresion.
+
+    ``html_labels`` es el parametro critico para que un diagrama se vea:
+
+    * ``True``  -> Mermaid mete el texto en ``<foreignObject>`` con HTML dentro.
+      Se ve en un navegador, pero **no** en muchos lectores EPUB ni en
+      conversores a PDF (librsvg, WeasyPrint, wkhtmltopdf antiguos), que
+      ignoran ``foreignObject``: el diagrama sale sin texto.
+    * ``False`` -> Mermaid emite ``<text>``/``<tspan>`` nativos, que se ven en
+      todas partes. En Mermaid 11 se pierden, en cambio, las etiquetas de las
+      aristas (``-->|texto|``), por lo que ese caso se resuelve rasterizando.
+
+    Importante: el interruptor efectivo es el ``htmlLabels`` de **nivel
+    superior**. Ponerlo solo dentro de ``flowchart`` no surte efecto en
+    Mermaid 11 (comprobado con la version 11.16).
+    """
     cfg = {
         "theme": "neutral",
+        "htmlLabels": bool(html_labels),
         "themeVariables": {
             "fontFamily": "Helvetica, Arial, sans-serif",
             "fontSize": "15px",
         },
-        "flowchart": {"htmlLabels": True, "curve": "basis"},
+        "flowchart": {"htmlLabels": bool(html_labels), "curve": "basis"},
         "sequence": {"useMaxWidth": True},
         "gantt": {"useMaxWidth": True},
     }
@@ -119,6 +155,51 @@ def _config_mermaid(tmpdir):
     with open(ruta, "w", encoding="utf-8") as fh:
         json.dump(cfg, fh)
     return ruta
+
+
+def tiene_etiquetas_de_arista(codigo):
+    """Detecta etiquetas sobre las flechas, que exigen rasterizar a PNG.
+
+    Formas reconocidas: ``A -->|texto| B``, ``A -- texto --> B`` y
+    ``A ==>|texto| B``.
+    """
+    txt = codigo or ""
+    if re.search(r"(?:--|==|-\.)+>?\s*\|[^|\n]+\|", txt):
+        return True
+    if re.search(r"(?:--|==)\s+[^->\n|]+\s+(?:--|==)+>", txt):
+        return True
+    return False
+
+
+def svg_incompleto(ruta, codigo=""):
+    """Comprueba si un SVG renderizado va a verse mal.
+
+    Devuelve el motivo como cadena, o ``None`` si el SVG es apto.
+    """
+    try:
+        with open(ruta, "r", encoding="utf-8", errors="replace") as fh:
+            svg = fh.read()
+    except OSError as exc:
+        return "no se pudo leer el SVG (%s)" % exc
+
+    if "foreignObject" in svg:
+        return (
+            "el SVG mete el texto en <foreignObject>, que muchos lectores EPUB y "
+            "conversores a PDF no dibujan"
+        )
+
+    textos = re.findall(r"<text\b.*?</text>", svg, re.S)
+    if textos:
+        vacios = [t for t in textos if not re.search(r">[^<>\s][^<>]*<", t)]
+        if vacios and tiene_etiquetas_de_arista(codigo):
+            return (
+                "las etiquetas de las flechas han quedado vacias en el SVG "
+                "(limitacion conocida de Mermaid con htmlLabels desactivado)"
+            )
+    elif "<image" not in svg and codigo.strip():
+        return "el SVG no contiene ningun elemento de texto"
+
+    return None
 
 
 def _config_puppeteer(tmpdir):
@@ -141,12 +222,17 @@ def _config_puppeteer(tmpdir):
     return ruta
 
 
-def _render_cli(codigo, destino, motor, timeout=180):
+def _render_cli(codigo, destino, motor, formato="svg", timeout=180):
     tmpdir = tempfile.mkdtemp(prefix="agnb-mermaid-")
     entrada = os.path.join(tmpdir, "diagrama.mmd")
     with open(entrada, "w", encoding="utf-8") as fh:
         fh.write(codigo)
-    cfg = _config_mermaid(tmpdir)
+
+    # Para PNG conviene htmlLabels=True: el navegador rasteriza el
+    # foreignObject y conserva todas las etiquetas, incluidas las de las
+    # flechas. Para SVG hay que desactivarlo para obtener texto nativo.
+    es_png = formato == "png"
+    cfg = _config_mermaid(tmpdir, html_labels=es_png)
     pptr = _config_puppeteer(tmpdir)
 
     if motor == "mmdc":
@@ -158,9 +244,11 @@ def _render_cli(codigo, destino, motor, timeout=180):
         "-i", entrada,
         "-o", destino,
         "-c", cfg,
-        "-b", "transparent",
-        "-e", "svg",
+        "-b", "white" if es_png else "transparent",
+        "-e", "png" if es_png else "svg",
     ]
+    if es_png:
+        cmd += ["-s", str(ESCALA_PNG)]
     if pptr:
         cmd += ["-p", pptr]
     try:
@@ -186,7 +274,7 @@ def _render_cli(codigo, destino, motor, timeout=180):
     return ResultadoRender(aviso="Fallo el render con %s: %s" % (motor, err or "sin detalle"))
 
 
-def _render_remoto(codigo, destino, timeout=45):
+def _render_remoto(codigo, destino, formato="svg", timeout=60):
     """Render mediante servicio publico. Requiere red y envia el diagrama."""
     try:
         import zlib
@@ -194,12 +282,22 @@ def _render_remoto(codigo, destino, timeout=45):
 
         comprimido = zlib.compress(codigo.encode("utf-8"), 9)
         clave = base64.urlsafe_b64encode(comprimido).decode("ascii")
-        url = SERVICIO_REMOTO + clave
-        req = Request(url, headers={"User-Agent": "analisis-viabilidad-negocio/1.0"})
+        base_url = SERVICIO_REMOTO_PNG if formato == "png" else SERVICIO_REMOTO
+        req = Request(
+            base_url + clave, headers={"User-Agent": "analisis-viabilidad-negocio/1.0"}
+        )
         with urlopen(req, timeout=timeout) as resp:
             datos = resp.read()
-        if not datos or b"<svg" not in datos[:4000]:
-            return ResultadoRender(aviso="El servicio remoto no devolvio un SVG valido.")
+
+        if formato == "png":
+            valido = datos[:8] == b"\x89PNG\r\n\x1a\n"
+        else:
+            valido = bool(datos) and b"<svg" in datos[:4000]
+        if not valido:
+            return ResultadoRender(
+                aviso="El servicio remoto no devolvio un %s valido." % formato.upper()
+            )
+
         with open(destino, "wb") as fh:
             fh.write(datos)
         return ResultadoRender(ruta=destino, motor="remoto")
@@ -207,18 +305,8 @@ def _render_remoto(codigo, destino, timeout=45):
         return ResultadoRender(aviso="Fallo el render remoto: %s" % exc)
 
 
-def renderizar(codigo, destino, modo="auto"):
-    """Renderiza ``codigo`` Mermaid en ``destino`` (.svg).
-
-    Devuelve un ``ResultadoRender``. Nunca lanza excepcion.
-    """
-    if modo == "off":
-        return ResultadoRender(aviso="Render de Mermaid desactivado por configuracion.")
-
-    carpeta = os.path.dirname(os.path.abspath(destino))
-    if carpeta and not os.path.isdir(carpeta):
-        os.makedirs(carpeta)
-
+def _renderizar_una_vez(codigo, destino, modo, formato):
+    """Un intento de render con el motor disponible, sin logica de respaldo."""
     motor = detectar_motor(modo)
     if motor is None:
         return ResultadoRender(
@@ -227,13 +315,13 @@ def renderizar(codigo, destino, modo="auto"):
         )
 
     if motor in ("mmdc", "npx"):
-        res = _render_cli(codigo, destino, motor)
+        res = _render_cli(codigo, destino, motor, formato=formato)
         if res.ok:
             return res
         # No reintentar un motor que ya ha fallado: evita esperas multiplicadas.
         _MOTORES_FALLIDOS.add(motor)
         if modo == "auto" and "remoto" not in _MOTORES_FALLIDOS:
-            alt = _render_remoto(codigo, destino)
+            alt = _render_remoto(codigo, destino, formato=formato)
             if alt.ok:
                 alt.aviso = res.aviso
                 return alt
@@ -241,10 +329,129 @@ def renderizar(codigo, destino, modo="auto"):
             return ResultadoRender(aviso="%s | %s" % (res.aviso, alt.aviso))
         return res
 
-    res = _render_remoto(codigo, destino)
+    res = _render_remoto(codigo, destino, formato=formato)
     if not res.ok:
         _MOTORES_FALLIDOS.add("remoto")
     return res
+
+
+def renderizar(codigo, destino_sin_extension, modo="auto", formato="auto"):
+    """Renderiza un diagrama Mermaid y devuelve un ``ResultadoRender``.
+
+    ``destino_sin_extension`` es la ruta base; la extension (.svg o .png) la
+    decide esta funcion segun el formato final elegido.
+
+    Estrategia de ``formato``:
+
+    * ``svg``  -> SVG con texto nativo. Escalable y ligero, pero Mermaid 11
+      pierde las etiquetas de las flechas.
+    * ``png``  -> rasterizado a %dx. Conserva todas las etiquetas y se ve igual
+      en cualquier lector, a cambio de no ser escalable.
+    * ``auto`` -> PNG si el diagrama lleva etiquetas en las flechas; en el resto
+      SVG, y si el SVG sale incompleto se rasteriza a PNG automaticamente.
+
+    Nunca lanza excepcion.
+    """ % ESCALA_PNG
+    if modo == "off":
+        return ResultadoRender(aviso="Render de Mermaid desactivado por configuracion.")
+
+    base = re.sub(r"\.(svg|png)$", "", destino_sin_extension, flags=re.I)
+    carpeta = os.path.dirname(os.path.abspath(base))
+    if carpeta and not os.path.isdir(carpeta):
+        os.makedirs(carpeta)
+
+    if formato not in FORMATOS_FIGURA:
+        formato = "auto"
+
+    # Reutiliza el render si este mismo diagrama ya se produjo en esta ejecucion.
+    clave = _clave_cache(codigo, modo, formato)
+    previo = _CACHE_RENDER.get(clave)
+    if previo:
+        destino_previo = base + os.path.splitext(previo["ruta"])[1]
+        if os.path.isfile(previo["ruta"]):
+            if os.path.abspath(previo["ruta"]) != os.path.abspath(destino_previo):
+                try:
+                    shutil.copyfile(previo["ruta"], destino_previo)
+                except OSError:
+                    destino_previo = previo["ruta"]
+            return ResultadoRender(
+                ruta=destino_previo,
+                motor=previo["motor"],
+                formato=previo["formato"],
+                aviso=previo["aviso"],
+            )
+
+    # PNG directo, por peticion explicita o porque el diagrama lo necesita.
+    if formato == "png" or (formato == "auto" and tiene_etiquetas_de_arista(codigo)):
+        destino = base + ".png"
+        res = _renderizar_una_vez(codigo, destino, modo, "png")
+        if res.ok:
+            res.formato = "png"
+            if formato == "auto":
+                res.aviso = _unir_avisos(
+                    res.aviso,
+                    "rasterizado a PNG porque el diagrama tiene etiquetas en las flechas",
+                )
+            return _guardar_cache(clave, res)
+        if formato == "png":
+            return res
+        # Si el PNG falla en modo auto, se intenta SVG como ultimo recurso.
+
+    destino_svg = base + ".svg"
+    res = _renderizar_una_vez(codigo, destino_svg, modo, "svg")
+    if not res.ok:
+        return res
+
+    limpiar_svg(res.ruta)
+    problema = svg_incompleto(res.ruta, codigo)
+    if problema is None:
+        res.formato = "svg"
+        return _guardar_cache(clave, res)
+
+    if formato == "svg":
+        res.formato = "svg"
+        res.aviso = _unir_avisos(
+            res.aviso, "%s; considera --figuras png" % problema
+        )
+        return _guardar_cache(clave, res)
+
+    # Modo auto: el SVG no sirve, se rasteriza.
+    destino_png = base + ".png"
+    alt = _renderizar_una_vez(codigo, destino_png, modo, "png")
+    if alt.ok:
+        alt.formato = "png"
+        alt.aviso = _unir_avisos(
+            res.aviso, "rasterizado a PNG porque %s" % problema
+        )
+        try:
+            os.remove(destino_svg)
+        except OSError:
+            pass
+        return _guardar_cache(clave, alt)
+
+    res.formato = "svg"
+    res.aviso = _unir_avisos(res.aviso, problema, alt.aviso)
+    return res
+
+
+def _guardar_cache(clave, res):
+    """Registra un render correcto para reutilizarlo en la misma ejecucion."""
+    if res.ok:
+        _CACHE_RENDER[clave] = {
+            "ruta": res.ruta,
+            "motor": res.motor,
+            "formato": res.formato,
+            "aviso": res.aviso,
+        }
+    return res
+
+
+def _unir_avisos(*partes):
+    vistos = []
+    for p in partes:
+        if p and p not in vistos:
+            vistos.append(p)
+    return " | ".join(vistos) if vistos else None
 
 
 def limpiar_svg(ruta):

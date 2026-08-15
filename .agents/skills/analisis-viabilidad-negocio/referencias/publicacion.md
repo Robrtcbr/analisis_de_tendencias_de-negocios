@@ -46,12 +46,50 @@ requisito de EPUB 3 para que el lector active el motor matemático.
 
 ## 4. Diagramas Mermaid
 
-| Modo | Comportamiento |
+Dos parámetros independientes: `--mermaid` decide **con qué** se renderiza y
+`--figuras` decide **en qué formato**.
+
+| `--mermaid` | Comportamiento |
 |---|---|
 | `auto` (defecto) | `mmdc` si existe → `npx @mermaid-js/mermaid-cli` → servicio remoto |
 | `local` | solo herramienta local; si falla, deja el código visible |
 | `remoto` | usa un servicio público de render (requiere red y **envía el diagrama**) |
 | `off` | no rasteriza; conserva el código en un bloque |
+
+| `--figuras` | Comportamiento |
+|---|---|
+| `auto` (defecto) | SVG con texto nativo; rasteriza a PNG el diagrama que perdería texto |
+| `svg` | siempre SVG: escalable y ligero, pero pierde las etiquetas de las flechas |
+| `png` | siempre PNG a 3x: conserva todo y se ve igual en cualquier lector |
+
+### El problema del texto invisible
+
+Mermaid escribe las etiquetas de dos formas y **solo una funciona fuera del
+navegador**:
+
+- `htmlLabels: true` → el texto va dentro de `<foreignObject>` como HTML.
+  Lo dibuja un navegador, pero **no** muchos lectores EPUB ni los conversores a
+  PDF basados en librsvg, WeasyPrint o WebKit antiguo: el diagrama sale sin texto.
+- `htmlLabels: false` → el texto va en `<text>`/`<tspan>` nativos y se ve en todas
+  partes.
+
+La skill fuerza `htmlLabels: false` **en el nivel superior** de la configuración,
+que es el único lugar donde surte efecto en Mermaid 11: ponerlo solo dentro de
+`flowchart` se ignora.
+
+Contrapartida conocida de Mermaid: con `htmlLabels: false` desaparecen las
+etiquetas sobre las flechas (`A -->|texto| B`). El modo `auto` lo detecta y
+rasteriza ese diagrama a PNG, donde sí se conservan.
+
+Comprobación rápida de un SVG generado:
+
+```bash
+grep -c foreignObject figuras/fig-001.svg   # debe ser 0
+grep -o '<text' figuras/fig-001.svg | wc -l # debe ser > 0
+```
+
+Cada diagrama se renderiza **una sola vez por ejecución** aunque se publiquen
+EPUB y HTML a la vez, gracias a una caché por contenido.
 
 Para instalar el render local:
 
