@@ -152,6 +152,10 @@ FORMATOS_VALIDOS = ("md", "epub", "pdf", "html")
 MODOS_MATEMATICAS = ("mathml", "svg", "verbatim")
 MODOS_MERMAID = ("auto", "local", "remoto", "off")
 
+# Formato de las figuras incrustadas. "auto" elige SVG cuando se ve bien y
+# rasteriza a PNG cuando el SVG perderia texto (etiquetas de las flechas).
+MODOS_FIGURA = ("auto", "svg", "png")
+
 # --------------------------------------------------------------------------
 # Plano de secciones
 # --------------------------------------------------------------------------
@@ -555,6 +559,7 @@ def construir_config(
     formatos=("md", "epub"),
     matematicas="mathml",
     mermaid="auto",
+    figuras="auto",
     idioma="es",
     autor="Analisis generado con asistencia de IA y revision humana pendiente",
     fecha_corte=None,
@@ -571,6 +576,7 @@ def construir_config(
     _validar_opcion(profundidad, PROFUNDIDADES, "profundidad")
     _validar_opcion(matematicas, dict.fromkeys(MODOS_MATEMATICAS), "matematicas")
     _validar_opcion(mermaid, dict.fromkeys(MODOS_MERMAID), "mermaid")
+    _validar_opcion(figuras, dict.fromkeys(MODOS_FIGURA), "figuras")
 
     try:
         ppp = int(palabras_por_pagina)
@@ -639,6 +645,7 @@ def construir_config(
         "formatos": formatos_norm,
         "matematicas": matematicas,
         "mermaid": mermaid,
+        "figuras": figuras,
         "idioma": idioma,
         "autor": autor,
         "fecha_corte": fecha_corte or date.today().isoformat(),
@@ -660,6 +667,7 @@ def cargar_config(ruta):
     datos.setdefault("formatos", ["md", "epub"])
     datos.setdefault("matematicas", "mathml")
     datos.setdefault("mermaid", "auto")
+    datos.setdefault("figuras", "auto")
     datos.setdefault("idioma", "es")
     datos.setdefault("palabras_objetivo", PROFUNDIDADES[datos["profundidad"]]["palabras_sugeridas"])
     datos.setdefault(

@@ -126,6 +126,11 @@ Varía el tipo según lo que muestres: `flowchart` para procesos, `quadrantChart
 para el mapa competitivo, `gantt` para el plan, `pie` o `xychart-beta` para
 repartos, `mindmap` para PESTEL y `journey` para el embudo.
 
+Los diagramas con **etiquetas sobre las flechas** (`A -->|texto| B`) se
+rasterizan a PNG automáticamente, porque en SVG esas etiquetas se pierden. Si
+prefieres SVG escalable, pon esa información dentro de los nodos. Controlable con
+`--figuras auto|svg|png`.
+
 Fórmulas en LaTeX: `$...$` en línea y `$$...$$` en bloque (catálogo en
 `referencias/latex.md`). Se convierten a **MathML nativo de EPUB 3**, así que se
 ven sin JavaScript. Escribe importes como `1.200 EUR` o `1.200 €`, nunca
@@ -140,8 +145,12 @@ motor disponible.
 | Salida | Requisito | Si falta |
 |---|---|---|
 | Markdown, EPUB, HTML | nada (solo Python 3.8+) | siempre funcionan |
-| Mermaid a SVG | `mmdc` o `npx` | `--mermaid remoto`, o queda el código visible |
+| Diagramas a SVG o PNG | `mmdc` o `npx` | `--mermaid remoto`, o queda el código visible |
 | PDF | weasyprint, wkhtmltopdf o navegador headless | abre el HTML e imprime a PDF A4 |
+
+Si los diagramas aparecen **dibujados pero sin texto** en tu lector, es el
+problema de `foreignObject` descrito en `referencias/publicacion.md`: usa
+`--figuras png`.
 
 Instalaciones opcionales útiles: `npm i -g @mermaid-js/mermaid-cli` y
 `pip install weasyprint`.

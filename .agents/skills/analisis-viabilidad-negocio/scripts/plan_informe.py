@@ -340,6 +340,10 @@ def main(argv=None):
         "--mermaid", default="auto", choices=list(cfgmod.MODOS_MERMAID),
         help="Modo de render de los diagramas Mermaid.",
     )
+    p.add_argument(
+        "--figuras", default="auto", choices=list(cfgmod.MODOS_FIGURA),
+        help="Formato de las figuras incrustadas: auto, svg o png.",
+    )
     p.add_argument("--autor", default=None, help="Autoria declarada del informe.")
     p.add_argument("--fecha-corte", default=None, help="Fecha de corte editorial (AAAA-MM-DD).")
     p.add_argument("--idea", default=None, help="ID de idea del banco (para iteraciones).")
@@ -362,6 +366,7 @@ def main(argv=None):
             formatos=[f.strip() for f in args.formatos.split(",") if f.strip()],
             matematicas=args.matematicas,
             mermaid=args.mermaid,
+            figuras=args.figuras,
             autor=args.autor
             or "Analisis generado con asistencia de IA; requiere revision humana",
             fecha_corte=args.fecha_corte,

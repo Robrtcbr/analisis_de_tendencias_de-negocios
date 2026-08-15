@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from ag_lib import diagramas, epub as epubmod, markdown_min as mm  # noqa: E402
 from ag_lib.config import (  # noqa: E402
+    MODOS_FIGURA,
     MODOS_MATEMATICAS,
     MODOS_MERMAID,
     ConfigError,
@@ -69,12 +70,20 @@ def _es_matematica(contenido):
 class ExtractorPublicacion(mm.Extractor):
     """Extractor que renderiza Mermaid como figura y LaTeX como MathML."""
 
-    def __init__(self, carpeta_figuras, prefijo_img, modo_mermaid="auto", modo_mates="mathml"):
+    def __init__(
+        self,
+        carpeta_figuras,
+        prefijo_img,
+        modo_mermaid="auto",
+        modo_mates="mathml",
+        formato_figuras="auto",
+    ):
         mm.Extractor.__init__(self)
         self.carpeta_figuras = carpeta_figuras
         self.prefijo_img = prefijo_img
         self.modo_mermaid = modo_mermaid
         self.modo_mates = modo_mates
+        self.formato_figuras = formato_figuras
         self.figuras = []
         self.avisos = []
         self.n_formulas = 0
@@ -96,14 +105,23 @@ class ExtractorPublicacion(mm.Extractor):
             self.avisos.append("Figura %d: %s" % (numero, aviso))
 
         titulo = diagramas.extraer_titulo(codigo) or "Diagrama %d" % numero
-        nombre = "fig-%03d.svg" % numero
-        destino = os.path.join(self.carpeta_figuras, nombre)
+        base = os.path.join(self.carpeta_figuras, "fig-%03d" % numero)
 
-        res = diagramas.renderizar(codigo, destino, self.modo_mermaid)
-        self.figuras.append({"numero": numero, "titulo": titulo, "ok": res.ok, "ruta": res.ruta})
+        res = diagramas.renderizar(
+            codigo, base, self.modo_mermaid, formato=self.formato_figuras
+        )
+        self.figuras.append(
+            {
+                "numero": numero,
+                "titulo": titulo,
+                "ok": res.ok,
+                "ruta": res.ruta,
+                "formato": res.formato,
+            }
+        )
 
         if res.ok:
-            diagramas.limpiar_svg(res.ruta)
+            nombre = os.path.basename(res.ruta)
             interno = "%s/%s" % (self.prefijo_img, nombre)
             self.recursos.append((res.ruta, interno))
             if res.aviso:
@@ -277,6 +295,7 @@ def construir_epub(md, destino, cfg, carpeta_figuras):
         prefijo_img="imagenes",
         modo_mermaid=cfg.get("mermaid", "auto"),
         modo_mates=cfg.get("matematicas", "mathml"),
+        formato_figuras=cfg.get("figuras", "auto"),
     )
 
     cuerpo = limpiar_comentarios(md)
@@ -341,6 +360,7 @@ def construir_html(md, destino, cfg, carpeta_figuras, para_impresion=True):
         prefijo_img="figuras",
         modo_mermaid=cfg.get("mermaid", "auto"),
         modo_mates=cfg.get("matematicas", "mathml"),
+        formato_figuras=cfg.get("figuras", "auto"),
     )
 
     cuerpo = limpiar_comentarios(md)
@@ -461,6 +481,12 @@ def main(argv=None):
         choices=list(MODOS_MATEMATICAS),
         help="Modo de render de las formulas.",
     )
+    p.add_argument(
+        "--figuras",
+        default=None,
+        choices=list(MODOS_FIGURA),
+        help="Formato de las figuras: auto (recomendado), svg o png.",
+    )
     p.add_argument("--nombre", default=None, help="Nombre base de los ficheros de salida.")
     args = p.parse_args(argv)
 
@@ -485,6 +511,8 @@ def main(argv=None):
         cfg.datos["mermaid"] = args.mermaid
     if args.matematicas:
         cfg.datos["matematicas"] = args.matematicas
+    if args.figuras:
+        cfg.datos["figuras"] = args.figuras
 
     base_dir = os.path.dirname(os.path.abspath(args.informe))
     salida = args.salida or os.path.join(base_dir, "publicado")
@@ -506,8 +534,9 @@ def main(argv=None):
     print("Fuente     : %s" % args.informe)
     print("Salida     : %s" % salida)
     print("Formatos   : %s" % ", ".join(formatos))
-    print("Mermaid    : %s (motor detectado: %s)"
-          % (cfg.get("mermaid"), diagramas.detectar_motor(cfg.get("mermaid")) or "ninguno"))
+    print("Mermaid    : %s (motor detectado: %s) | figuras: %s"
+          % (cfg.get("mermaid"), diagramas.detectar_motor(cfg.get("mermaid")) or "ninguno",
+             cfg.get("figuras", "auto")))
     print("Formulas   : %s%s" % (cfg.get("matematicas"),
                                  " (pandoc disponible)" if shutil.which("pandoc") else ""))
     print("-" * 74)
@@ -575,9 +604,17 @@ def main(argv=None):
     print("Paginas A4 estimadas: %s" % palabras_a_paginas(palabras, cfg.get("palabras_por_pagina")))
     if figuras_info:
         ok = sum(1 for f in figuras_info if f["ok"])
-        print("Diagramas Mermaid   : %d (%d rasterizados a SVG)" % (len(figuras_info), ok))
+        svg = sum(1 for f in figuras_info if f.get("formato") == "svg")
+        png = sum(1 for f in figuras_info if f.get("formato") == "png")
+        print("Diagramas Mermaid   : %d (%d renderizados: %d SVG, %d PNG)"
+              % (len(figuras_info), ok, svg, png))
     print("Formulas detectadas : %d" % formulas)
 
+    unicos = []
+    for a in avisos:
+        if a not in unicos:
+            unicos.append(a)
+    avisos = unicos
     if avisos:
         print("-" * 74)
         print("AVISOS (%d):" % len(avisos))

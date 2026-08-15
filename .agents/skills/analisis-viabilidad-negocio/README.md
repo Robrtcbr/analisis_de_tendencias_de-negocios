@@ -90,7 +90,8 @@ Cada script admite `--help`.
 | `--profundidad` | `express` (~2.500 palabras), `estandar` (~7.000), `profundo` (~14.000), `exhaustivo` (~22.000) |
 | extensión | `--palabras N` o `--paginas N` (A4), con `--palabras-por-pagina` ajustable (defecto 550) |
 | `--formatos` | `md`, `epub`, `html`, `pdf` |
-| `--mermaid` | `auto`, `local`, `remoto`, `off` |
+| `--mermaid` | `auto`, `local`, `remoto`, `off` (con qué se renderiza) |
+| `--figuras` | `auto`, `svg`, `png` (en qué formato se incrustan) |
 | `--matematicas` | `mathml`, `svg`, `verbatim` |
 
 ## Base metodológica

@@ -10,8 +10,37 @@ Reglas para que el render no falle:
 - Entrecomilla las etiquetas que contengan `(`, `)`, `:`, `,` o `-->`.
 - No uses `end` en minúscula como identificador en `flowchart` (lo interpreta como
   fin de bloque); usa `fin` o `Fin`.
-- Un `title` da pie de figura automático (`pie title ...`, `title: ...`).
+- Un `title` da pie de figura automático (`pie title ...`, `title: ...`). Sin él,
+  el pie queda como «Figura N. Diagrama N».
 - Comprueba con `verificar.py`, que valida el tipo y el balance de paréntesis.
+
+## 0. Por qué algunos diagramas salían sin texto
+
+Mermaid puede escribir las etiquetas de dos maneras y **solo una se ve en un
+EPUB o en un PDF**:
+
+| Ajuste | Cómo escribe el texto | Se ve en navegador | Se ve en EPUB y PDF |
+|---|---|---|---|
+| `htmlLabels: true` | `<foreignObject>` con HTML dentro | sí | **no** en muchos lectores |
+| `htmlLabels: false` | `<text>` y `<tspan>` nativos de SVG | sí | sí |
+
+Con `htmlLabels: true`, `flowchart`, `mindmap` y `stateDiagram-v2` generaban
+**cero elementos de texto**: el diagrama aparecía dibujado pero vacío. La skill
+ahora fuerza `htmlLabels: false` en el nivel superior de la configuración, que es
+el único sitio donde surte efecto en Mermaid 11.
+
+Queda una limitación de Mermaid: con `htmlLabels: false` se pierden las
+**etiquetas sobre las flechas** (`A -->|texto| B`). Por eso `publicar.py` detecta
+esos diagramas y los **rasteriza a PNG** automáticamente, donde sí se conservan.
+
+Consecuencias prácticas al escribir diagramas:
+
+- Si el diagrama lleva etiquetas en las flechas, saldrá como PNG (nítido, pero no
+  escalable). Es correcto y no hay que hacer nada.
+- Si prefieres SVG escalable, mueve esa información a los nodos:
+  `D -->|3 de 3| E` puede escribirse como `D --> E["Investigar (3 de 3 senales)"]`.
+- Con `--figuras png` todo sale rasterizado; con `--figuras svg` todo en SVG,
+  aceptando que se pierdan las etiquetas de las flechas.
 
 ## 1. Proceso y triangulación de señales — `flowchart`
 
