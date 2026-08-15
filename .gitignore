@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Salidas de trabajo de la skill analisis-viabilidad-negocio
+# (los informes generados son artefactos; versiona solo lo que quieras conservar)
+informes/*/publicado/
+ideas/estado.json
+
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+*.swp
+*~
